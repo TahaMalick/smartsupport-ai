@@ -18,6 +18,8 @@
     </PackageReference>
     <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" />
     <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" />
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="PdfPig" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="SmartSupport.Tests" />

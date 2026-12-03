@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using SmartSupport.Application.Common.Files;
 using SmartSupport.Domain.Entities;
 using SmartSupport.Domain.Enums;
 using SmartSupport.Shared.Constants;
@@ -67,7 +68,7 @@ public static class DatabaseInitializer
             if (string.IsNullOrWhiteSpace(seed.DemoPassword))
                 logger.LogWarning("Database:SeedDemoData is true but Seed:DemoPassword is empty; demo data skipped");
             else
-                await DemoDataSeeder.SeedAsync(db, userManager, seed.DemoPassword, logger, ct);
+                await DemoDataSeeder.SeedAsync(db, userManager, sp.GetRequiredService<IFileStorage>(), seed.DemoPassword, logger, ct);
         }
     }
 

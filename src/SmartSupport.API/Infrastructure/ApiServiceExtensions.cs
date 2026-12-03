@@ -154,6 +154,7 @@ public static class ApiServiceExtensions
     {
         var globalPermits = configuration.GetValue("RateLimiting:GlobalPermitsPerMinute", 300);
         var authPermits = configuration.GetValue("RateLimiting:AuthPermitsPerMinute", 10);
+        var aiPermits = configuration.GetValue("RateLimiting:AiPermitsPerMinute", 20);
 
         services.AddRateLimiter(o =>
         {
@@ -186,6 +187,17 @@ public static class ApiServiceExtensions
                     _ => new FixedWindowRateLimiterOptions
                     {
                         PermitLimit = authPermits,
+                        Window = TimeSpan.FromMinutes(1),
+                        QueueLimit = 0
+                    }));
+
+            // AI calls cost money: a tighter per-user budget on top of the global limit and the monthly token quota.
+            o.AddPolicy(RateLimitPolicies.Ai, http =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    http.User.FindFirst(CustomClaims.Subject)?.Value ?? http.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
+                    _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = aiPermits,
                         Window = TimeSpan.FromMinutes(1),
                         QueueLimit = 0
                     }));

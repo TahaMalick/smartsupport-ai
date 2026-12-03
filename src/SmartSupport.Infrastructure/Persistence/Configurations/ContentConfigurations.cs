@@ -70,7 +70,9 @@ internal sealed class DocumentChunkConfiguration : IEntityTypeConfiguration<Docu
         b.ToTable("DocumentChunks");
         b.Property(x => x.Content).IsRequired(); // nvarchar(max): chunks are ~500-1000 tokens
         b.Property(x => x.Heading).HasMaxLength(256);
+        b.Property(x => x.EmbeddingModel).HasMaxLength(64);
         b.HasIndex(x => new { x.DocumentId, x.ChunkIndex }).IsUnique();
+        b.HasIndex(x => x.OrganizationId);
     }
 }
 

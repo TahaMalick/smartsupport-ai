@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using SmartSupport.Application.Common.Files;
 using SmartSupport.Domain.Entities;
 using SmartSupport.Domain.Enums;
 using SmartSupport.Shared.Constants;
@@ -47,8 +48,8 @@ internal static class DemoDataSeeder
 
     private static readonly string[] TagNames = ["vip", "bug", "refund", "onboarding", "integration", "urgent-followup"];
 
-    public static async Task SeedAsync(AppDbContext db, UserManager<ApplicationUser> userManager, string password,
-        ILogger logger, CancellationToken ct)
+    public static async Task SeedAsync(AppDbContext db, UserManager<ApplicationUser> userManager, IFileStorage storage,
+        string password, ILogger logger, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
 
@@ -61,6 +62,8 @@ internal static class DemoDataSeeder
                 var members = await db.Users.IgnoreQueryFilters().Where(u => u.OrganizationId == existingOrg.Id).ToListAsync(ct);
                 await DemoTicketSeeder.SeedAsync(db, existingOrg, members, ct);
                 await DemoChatBillingSeeder.SeedAsync(db, existingOrg, members, ct);
+                if (members.FirstOrDefault(m => m.Email!.StartsWith("admin@", StringComparison.OrdinalIgnoreCase)) is { } admin)
+                    await DemoKnowledgeSeeder.SeedAsync(db, storage, existingOrg, admin.Id, ct);
                 continue;
             }
 
@@ -112,6 +115,7 @@ internal static class DemoDataSeeder
             await db.SaveChangesAsync(ct);
             await DemoTicketSeeder.SeedAsync(db, org, created, ct);
             await DemoChatBillingSeeder.SeedAsync(db, org, created, ct);
+            await DemoKnowledgeSeeder.SeedAsync(db, storage, org, created[0].Id, ct);
             logger.LogInformation("Seeded demo organization {Slug}", demo.Slug);
         }
     }

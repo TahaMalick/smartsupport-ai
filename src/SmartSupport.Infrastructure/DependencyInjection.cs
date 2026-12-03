@@ -4,14 +4,19 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Npgsql;
 using SmartSupport.Application.Common;
+using SmartSupport.Application.Common.Ai;
 using SmartSupport.Application.Common.Files;
 using SmartSupport.Application.Common.Interfaces;
 using SmartSupport.Domain.Entities;
 using SmartSupport.Application.Features.Billing;
+using SmartSupport.Infrastructure.Ai;
 using SmartSupport.Infrastructure.Billing;
 using SmartSupport.Infrastructure.Email;
 using SmartSupport.Infrastructure.Identity;
+using SmartSupport.Infrastructure.Knowledge;
 using SmartSupport.Infrastructure.Persistence;
 using SmartSupport.Infrastructure.Persistence.Interceptors;
 using SmartSupport.Infrastructure.Persistence.Seed;
@@ -56,9 +61,56 @@ public static class DependencyInjection
         else
             services.AddSingleton<IEmailSender, DevelopmentEmailSender>();
 
+        AddAi(services, configuration);
+
         services.AddHealthChecks().AddDbContextCheck<AppDbContext>("database");
 
         return services;
+    }
+
+    /// <summary>
+    /// AI provider, vector store and document indexing. Without an OpenAI key the labelled development mock is
+    /// used; without a VectorDb connection string vectors are kept in the main database (development fallback).
+    /// </summary>
+    private static void AddAi(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddOptions<OpenAiOptions>().Bind(configuration.GetSection(OpenAiOptions.SectionName));
+        services.AddOptions<KnowledgeOptions>().Bind(configuration.GetSection(KnowledgeOptions.SectionName));
+
+        if (!string.IsNullOrWhiteSpace(configuration[$"{OpenAiOptions.SectionName}:ApiKey"]))
+        {
+            services.AddHttpClient<IAiClient, OpenAiClient>((sp, http) =>
+                OpenAiClient.Configure(http, sp.GetRequiredService<IOptions<OpenAiOptions>>().Value));
+        }
+        else
+        {
+            services.AddSingleton<IAiClient, DevelopmentMockAiClient>();
+        }
+
+        var vectorDb = configuration.GetConnectionString("VectorDb");
+        if (!string.IsNullOrWhiteSpace(vectorDb))
+        {
+            services.AddSingleton(_ => NpgsqlDataSource.Create(vectorDb));
+            services.AddSingleton<IVectorStore, PgVectorStore>();
+        }
+        else
+        {
+            services.AddScoped<IVectorStore, SqlVectorStore>();
+        }
+
+        services.AddSingleton<ITextExtractor, TextExtractor>();
+
+        var background = configuration.GetValue($"{KnowledgeOptions.SectionName}:BackgroundProcessing", true);
+        if (background)
+        {
+            services.AddSingleton<ChannelDocumentIndexingQueue>();
+            services.AddSingleton<IDocumentIndexingQueue>(sp => sp.GetRequiredService<ChannelDocumentIndexingQueue>());
+            services.AddHostedService<DocumentIndexingWorker>();
+        }
+        else
+        {
+            services.AddScoped<IDocumentIndexingQueue, InlineDocumentIndexingQueue>();
+        }
     }
 
     private static void AddPersistence(IServiceCollection services, IConfiguration configuration)
