@@ -6,7 +6,10 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.EntityFrameworkCore;
+using SmartSupport.Application.Common.Ai;
 using SmartSupport.Application.Common.Interfaces;
+using SmartSupport.Infrastructure.Ai;
+using SmartSupport.Infrastructure.Knowledge;
 using SmartSupport.Infrastructure.Persistence;
 
 namespace SmartSupport.Tests.Infrastructure;
@@ -42,6 +45,12 @@ public sealed class SmartSupportApiFactory : WebApplicationFactory<Program>
         builder.UseSetting("Auth:RefreshCookieSecure", "false"); // TestServer speaks plain http
         builder.UseSetting("RateLimiting:AuthPermitsPerMinute", "100000");
         builder.UseSetting("RateLimiting:GlobalPermitsPerMinute", "100000");
+        builder.UseSetting("RateLimiting:AiPermitsPerMinute", "100000");
+        // Index uploads inside the request (SQLite in-memory must not be used from a background thread),
+        // and always use the offline development AI provider and the in-database vector store.
+        builder.UseSetting("Knowledge:BackgroundProcessing", "false");
+        builder.UseSetting("OpenAI:ApiKey", "");
+        builder.UseSetting("ConnectionStrings:VectorDb", "");
         builder.UseSetting("Storage:LocalPath", Path.Combine(Path.GetTempPath(), $"ss-tests-uploads-{Guid.NewGuid():N}"));
         builder.UseSetting("Seed:SuperAdminEmail", SuperAdminEmail);
         builder.UseSetting("Seed:SuperAdminPassword", Password);
@@ -51,6 +60,16 @@ public sealed class SmartSupportApiFactory : WebApplicationFactory<Program>
             services.AddSingleton<IDatabaseProviderConfigurator>(new SqliteConfigurator(_connectionString));
             services.RemoveAll<IEmailSender>();
             services.AddSingleton<IEmailSender>(Emails);
+
+            // Deterministic AI stack regardless of the developer's environment variables.
+            services.RemoveAll<IAiClient>();
+            services.AddSingleton<IAiClient, DevelopmentMockAiClient>();
+            services.RemoveAll<IVectorStore>();
+            services.AddScoped<IVectorStore, SqlVectorStore>();
+            services.RemoveAll<IDocumentIndexingQueue>();
+            services.AddScoped<IDocumentIndexingQueue, InlineDocumentIndexingQueue>();
+            var worker = services.FirstOrDefault(d => d.ImplementationType == typeof(DocumentIndexingWorker));
+            if (worker is not null) services.Remove(worker);
         });
     }
 
