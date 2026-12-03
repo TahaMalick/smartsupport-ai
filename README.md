@@ -99,7 +99,10 @@ Sign in as `admin@acme.demo` and `admin@globex.demo` in two browsers to see tena
 | New ticket / request | `/tickets/new` | everyone |
 | Notifications (live) | `/notifications` (and the bell) | everyone |
 | Live chat inbox: waiting, mine, all open, closed; claim, assign, close, create ticket; typing indicators | `/conversations` | admins, agents |
-| Chat with the support team | `/chat` | customers |
+| Chat with the support team: AI assistant first (cited answers, rate answers, "Talk to a person"), then an agent | `/chat` | customers |
+| Help center: ask a question (streamed, cited answer) and browse public articles | `/help` | everyone in an organization |
+| Knowledge base: upload PDF / DOCX / TXT / MD, write articles, visibility, categories, re-index, inspect passages, try the assistant | `/knowledge` | admins (agents read-only) |
+| AI insights: tokens vs plan allowance, cost estimate, assistant chats, handoff rate, helpful answers | `/ai` | admins |
 | Team performance | `/team/performance` | admins, agents |
 | Billing: plan, usage, plan changes, invoices (development mock payments) | `/billing` | admins |
 | Team: members, roles, deactivate, invitations | `/team` | admins |
@@ -108,7 +111,17 @@ Sign in as `admin@acme.demo` and `admin@globex.demo` in two browsers to see tena
 | Super Admin: platform totals, organizations, suspend / reactivate | `/platform` | Super Admin |
 | Branded customer portal: sign in / create account | `/portal/:slug` | public |
 
-The AI assistant and knowledge base arrive in Phase 4. To try live chat, sign in as `customer@acme.demo` in one browser and `sarah@acme.demo` in another (or a private window). Uploaded attachments are stored under `src/SmartSupport.API/App_Data/uploads` in Development.
+**AI assistant.** Without an OpenAI key the API uses a clearly labelled *development* provider: it finds passages by keyword and quotes them (answers start with "[Development mock — no OpenAI key configured]"), so the whole flow works offline. To use OpenAI, set the key as an environment variable, never in a file that is committed:
+
+```powershell
+# PowerShell, in the terminal that runs the API (or in launchSettings / user secrets)
+$env:OpenAI__ApiKey = "sk-..."
+dotnet user-secrets set "OpenAI:ApiKey" "sk-..." --project src/SmartSupport.API   # alternative
+```
+
+Vectors are stored in SQL Server by default (fine for development). For production, run the `vectordb` service from `docker-compose.yml` (PostgreSQL + pgvector) and set `ConnectionStrings__VectorDb`. The demo organizations come with help articles (Acme: servers, billing, passwords and an internal incident runbook; Globex: shipping, returns, damaged items) that are indexed on first start. Try asking `customer@acme.demo`'s chat "How long do refunds take?" and then "I want to talk to a person".
+
+To try live chat, sign in as `customer@acme.demo` in one browser and `sarah@acme.demo` in another (or a private window). Uploaded attachments are stored under `src/SmartSupport.API/App_Data/uploads` in Development.
 
 ## Tests
 

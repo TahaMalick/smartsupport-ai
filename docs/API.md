@@ -11,7 +11,7 @@ Base URL: `/api`. Interactive docs: `/swagger` (Development, or `Swagger__Enable
 * Status codes: 200, 400 (validation, field errors), 401, 403, 404 (also for other tenants' resources), 409, 429, 500.
 * Roles: **SA** Super Admin · **BA** Business Admin · **AG** Support Agent · **CU** Customer · **Anon** anonymous.
 
-Legend: ✅ implemented (Phase 2) · ⏳ planned (phase number)
+Legend: ✅ implemented · ⏳ planned (phase number)
 
 ## Auth — `/api/auth` (rate limited: 10/min/IP)
 
@@ -59,8 +59,7 @@ Legend: ✅ implemented (Phase 2) · ⏳ planned (phase number)
 |---|---|---|---|
 | GET | `/organizations/{slug}` | portal branding + feature flags | ✅ |
 | GET | `/plans` | active plans with limits | ✅ |
-| GET | `/organizations/{slug}/articles?search=` | help-center search (public docs only) | ⏳ 4 |
-| GET | `/organizations/{slug}/articles/{id}` | article | ⏳ 4 |
+| GET | `/organizations/{slug}/articles?search=` | anonymous help-center search (signed-in help center is `/api/help-center`) | ⏳ 6 |
 
 ## Team — `/api/users`, `/api/invitations` (BA)
 
@@ -124,22 +123,25 @@ Legend: ✅ implemented (Phase 2) · ⏳ planned (phase number)
 
 ## Analytics — `/api/analytics` (BA, AG)
 
-`GET /team?days=30` ✅ per-agent workload, resolved, first response, resolution, SLA %, CSAT, chats handled. `GET /dashboard?days=14` ✅: totals by status, open/pending/resolved, average first response and resolution (30 days), CSAT average and count, SLA compliance %, AI resolution rate (from conversations), daily created vs resolved volume, per-agent performance. `GET /ai/insights` ⏳ Phase 4.
+`GET /team?days=30` ✅ per-agent workload, resolved, first response, resolution, SLA %, CSAT, chats handled. `GET /dashboard?days=14` ✅: totals by status, open/pending/resolved, average first response and resolution (30 days), CSAT average and count, SLA compliance %, AI resolution rate (from conversations), daily created vs resolved volume, per-agent performance. AI usage and assistant outcomes: `GET /api/ai/usage` (below).
 
 ## Conversations (live chat) — `/api/conversations`
 
 | Method | Route | Access | Description | Status |
 |---|---|---|---|---|
-| GET | `/?view=open\|waiting\|mine\|closed\|all&search=` | BA AG (CU: own) | inbox with last message preview, assignee, linked ticket | ✅ |
+| GET | `/?view=open\|waiting\|mine\|bot\|closed\|all&search=` | BA AG (CU: own) | inbox; `open` = waiting + with an agent, `bot` = chats the AI assistant is handling | ✅ |
 | GET | `/{id}` | BA AG, CU own | conversation + messages | ✅ |
-| POST | `/` | CU | `{message, title?}` start a chat (status WaitingForAgent; Bot once the AI assistant ships); notifies online agents | ✅ |
-| POST | `/{id}/messages` | BA AG, CU own | `{content}`; the first agent reply claims the chat; closed chats reject messages | ✅ |
+| POST | `/` | CU | `{message, title?}` start a chat. With the AI assistant enabled the chat starts with the bot (status `Bot`), which answers from public knowledge with citations; otherwise (or when the customer asks for a person) it waits for an agent and online agents are notified. AI rate limit. | ✅ |
+| POST | `/{id}/messages` | BA AG, CU own | `{content}`; in `Bot` chats the assistant replies (pushed over SignalR) or hands off when it can't answer; the first agent reply claims the chat; closed chats reject messages | ✅ |
 | POST | `/{id}/claim` | BA AG | take the conversation | ✅ |
 | POST | `/{id}/assign` | BA AG | `{agentId}` (null = back to the queue); same-tenant staff only | ✅ |
 | POST | `/{id}/close` | BA AG, CU own | | ✅ |
 | POST | `/{id}/convert-to-ticket` | BA AG | `{subject?, priority?, categoryId?}` creates a ticket for the customer with the transcript (once) | ✅ |
-| POST | `/{id}/messages/{messageId}/feedback` | CU | rate an AI answer | ⏳ 4 |
-| POST | `/{id}/handoff` | CU | ask the AI assistant for a person | ⏳ 4 |
+| POST | `/{id}/messages/{messageId}/feedback` | CU own | `{helpful}` rate an assistant answer | ✅ |
+| POST | `/{id}/handoff` | BA AG, CU own | `{reason?}` move a `Bot` chat to the human queue | ✅ |
+| POST | `/{id}/suggest-reply` | BA AG | AI-drafted reply grounded on public and internal documents, with citations | ✅ |
+
+Chat messages from the assistant carry `citations` (`number, documentId, chunkId, title, heading, pageNumber, excerpt, score`), `model` and the customer's `feedback`.
 
 ## Billing — `/api/billing` (BA)
 
@@ -153,17 +155,37 @@ Legend: ✅ implemented (Phase 2) · ⏳ planned (phase number)
 
 Payments go through `IPaymentProvider`; the default `MockPaymentProvider` is a clearly labelled development mock (no card data, no charges).
 
-## Knowledge base — `/api/knowledge` ⏳ Phase 4
+## Knowledge base — `/api/knowledge` (BA AG read, BA write) ✅
 
-| Method | Route | Access | Description |
-|---|---|---|---|
-| POST | `/documents` | BA | multipart upload (PDF, DOCX, TXT, MD), validated type/size/plan limit; queued for processing |
-| GET | `/documents?status=&categoryId=&search=` | BA AG | |
-| GET/PUT/DELETE | `/documents/{id}` | BA | metadata, visibility, category; delete removes vectors |
-| POST | `/documents/{id}/reindex` | BA | |
-| GET | `/documents/{id}/chunks` | BA | inspect indexing |
-| GET | `/search?q=` | BA AG | semantic search within tenant |
-| CRUD | `/categories` | BA | |
+| Method | Route | Access | Description | Status |
+|---|---|---|---|---|
+| GET | `/documents?status=&visibility=&categoryId=&search=&sortBy=createdAt\|title\|size` | BA AG | paged documents with status, chunk count, uploader | ✅ |
+| GET | `/stats` | BA AG | totals by status, chunks, storage and plan limits | ✅ |
+| GET | `/documents/{id}` | BA AG | document + first 50 chunks (what the assistant reads) | ✅ |
+| GET | `/documents/{id}/file` | BA AG | original file | ✅ |
+| POST | `/documents` | BA | multipart `file, title?, visibility (Public\|Internal), categoryId?`; PDF, DOCX, TXT, MD up to 10 MB; magic-number check, duplicate detection (SHA-256), plan document and storage limits; indexed in the background | ✅ |
+| POST | `/articles` | BA | `{title, content (Markdown), visibility, categoryId?}` article written in the app | ✅ |
+| PUT | `/documents/{id}` | BA | `{title, visibility, categoryId?}`; visibility changes apply to vectors immediately | ✅ |
+| POST | `/documents/{id}/reindex` | BA | | ✅ |
+| DELETE | `/documents/{id}` | BA | removes vectors and chunks first, then soft-deletes the document and its file | ✅ |
+| GET · POST · DELETE | `/categories`, `/categories/{id}` | BA AG read, BA write | | ✅ |
+
+Indexing pipeline: text extraction (PdfPig per page, DOCX paragraphs with heading styles, UTF-8 text/Markdown) → chunking (~350 tokens, Markdown headings start new chunks, 50-token overlap) → embeddings (batches of 64) → vector store. Failures are stored on the document (`processingError`).
+
+## Help center — `/api/help-center` (any tenant member) ✅
+
+`GET /articles?search=&categoryId=` (indexed public documents, with snippet) · `GET /articles/{id}` (sections rebuilt from chunks) · `GET /categories`. Internal documents and other tenants' documents return 404.
+
+## AI assistant — `/api/ai` (any tenant member) ✅
+
+| Method | Route | Access | Description | Status |
+|---|---|---|---|---|
+| GET | `/status` | all | provider (OpenAI or development mock), models, vector store, assistant name and greeting | ✅ |
+| POST | `/ask` | all | `{question}` → `{answer, answered, citations[], model, isDevelopmentMock, notAnsweredReason, promptTokens, completionTokens}`. Customers search public documents only; staff also internal ones. AI rate limit (20/min/user). | ✅ |
+| POST | `/ask/stream` | all | same, as server-sent events: `sources`, `delta`…, `done` (or `error`). Errors before streaming use the JSON envelope. | ✅ |
+| GET | `/usage` | BA | this month: tokens vs plan allowance, cost estimate, by operation, daily series, failed calls, assistant chats, resolved by AI, handoff rate, helpful/unhelpful ratings, indexed documents | ✅ |
+
+Answering: the question is embedded, the tenant's vectors are searched (filter on `organization_id`, plus visibility), matches below the relevance threshold are dropped (`AiMinRelevanceScore`, default 0.35), chunks are re-loaded from SQL Server with tenant, visibility and status checks, and the model is told to answer only from the numbered sources and cite them, or reply `NO_ANSWER`. With no relevant source no model call is made. Prompt-injection defences: user text is sanitised and only sent in the user turn, instruction-like lines are stripped from sources, sources are delimited as untrusted data, and the system prompt forbids following embedded instructions. Every call is logged in `AIUsageLogs`; when the monthly allowance is used up the API returns 429 and chats hand off to people.
 
 ## Real-time — SignalR hub `/hubs/support` ✅
 

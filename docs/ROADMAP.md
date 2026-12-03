@@ -6,13 +6,37 @@
 | 2 | Backend foundation: solution, EF Core + SQL Server, Identity, JWT + refresh rotation, organizations, tenant isolation, team invitations, Super Admin basics | ✅ Code delivered — **build & test run pending** (see Phase 2 report) |
 | 3a | Tickets (numbering, SLA, assignment, replies, internal notes, attachments, tags, history, CSAT), notifications (in-app + email), categories/tags/SLA admin, team directory and availability, dashboard analytics, demo tickets; matching screens | ✅ Code delivered (see Phase 3a report) |
 | 3b | Live chat (SignalR), live notifications, team performance, billing and usage (mock payment provider) | ✅ Code delivered (see Phase 3b report) |
-| 4 | AI: OpenAI client + labelled dev mock, document upload & validation, text extraction (PDF/DOCX/TXT/MD), chunking, embeddings, pgvector store, tenant-filtered retrieval, grounded streaming answers with citations, prompt-injection defences, handoff, chat-to-ticket, token usage & limits, AI analytics jobs | ⏳ |
+| 4 | AI: OpenAI client + labelled dev mock, document upload & validation, text extraction (PDF/DOCX/TXT/MD), chunking, embeddings, pgvector store, tenant-filtered retrieval, grounded streaming answers with citations, prompt-injection defences, handoff, chat-to-ticket, token usage & limits, AI analytics jobs | ✅ Code delivered (see Phase 4 report). Background sentiment/summary jobs moved to Phase 7 |
 | 5 | React frontend: design system (Tailwind + shadcn/ui), auth & onboarding, dashboard, tickets, chat, knowledge base, team, analytics, notifications, billing, settings, Super Admin, customer portal | 🟡 Started early: design system, auth, onboarding, dashboard, team, settings, profile, Super Admin and customer portal screens are built on the live APIs; module screens follow each backend phase |
 | 6 | Integration: all screens on real APIs, SignalR (chat, typing, presence, ticket updates, notifications), loading/empty/error states, workflow validation | ⏳ |
 | 7 | Testing & security: unit/integration expansion, tenant-isolation suite for every module, AI retrieval tests, frontend component tests (Vitest + Testing Library), Playwright E2E, performance checks | ⏳ |
 | 8 | Deployment: frontend Dockerfile, full compose, CI/CD (build, test, image push), Azure Container Apps + Azure SQL + Azure Cache for Redis + Azure Database for PostgreSQL (pgvector) + Key Vault, deployment guide | ⏳ (backend Dockerfile, compose and CI already in place) |
 
 ---
+
+## Phase 4 report (3 Dec 2026)
+
+**Backend**
+* `IAiClient` with two providers: `OpenAiClient` (REST: chat completions with streaming, embeddings, one retry on 429/5xx, errors never expose the key) and `DevelopmentMockAiClient` (labelled; lexical hashed embeddings and extractive, cited answers) selected when `OpenAI:ApiKey` is empty.
+* `IVectorStore`: `PgVectorStore` (Npgsql, cosine distance, HNSW index, schema created if missing) when `ConnectionStrings:VectorDb` is set, otherwise `SqlVectorStore` (vectors on the chunk rows, in-memory cosine; development fallback). Every call takes the organization explicitly; results are re-checked against SQL Server for tenant, visibility and status.
+* Knowledge base: upload (PDF/DOCX/TXT/MD, magic numbers, 10 MB, SHA-256 duplicates, plan document and storage limits), Markdown articles written in the app, edit visibility/category, re-index, delete (vectors and chunks first), categories, download, stats.
+* Indexing: `TextExtractor` (PdfPig per page; DOCX XML with heading styles, DTD prohibited, size guard), `TextChunker` (~350 tokens, headings, sentence splitting, overlap), batched embeddings, background `DocumentIndexingWorker` with a channel queue and re-queue of unfinished documents at startup; failures stored on the document.
+* `AssistantService` (RAG): question embedding, threshold, up to 5 sources, numbered citations, `NO_ANSWER` handling, streaming over SSE, reply suggestions for agents (public + internal documents).
+* Prompt-injection defences in `PromptSafety` (sanitising, instruction-line stripping in sources, delimiters, fixed system rules, detection logging).
+* Chat assistant: new chats start with the bot when enabled; it answers with citations or hands off (no answer, customer asks for a person, AI unavailable or quota used up) with an `AiHandoff` notification to online agents; customers rate answers; closing a bot chat counts as resolved by AI; `bot` inbox view.
+* `AiUsageService`: every call logged (tokens, latency, success, cost estimate), monthly plan allowance enforced (429), usage summary with assistant outcomes.
+* AI rate-limit policy (20 requests/min/user by default) on ask, stream, chat start, chat messages and suggestions.
+* Demo knowledge for both demo tenants (one internal runbook for Acme), indexed on first start.
+
+**Frontend**
+* Knowledge base page (stats, try-the-assistant box, filters, upload with progress, Markdown article editor, edit, re-index, delete, categories; polling while indexing) and document page (passages, details, download).
+* Help center (streamed cited answers, category filter, article list) and article page.
+* Chat: assistant messages with citation links, development-AI label, helpful/not helpful, "looking this up" indicator, "Talk to a person"; agents get "Draft reply with AI" and a "With AI" inbox tab with "Take over from AI".
+* AI insights page (tokens vs allowance, daily chart, by operation, cost estimate, assistant chats, handoff rate, helpful answers).
+
+**Tests added:** `KnowledgeAssistantTests` (14 API tests: indexing, uploads and duplicates, permissions, grounded cited answers, unanswerable questions, internal documents never reach customers, cross-tenant isolation of documents and answers, deletion, SSE streaming, bot answers and feedback, handoff, asking for a person, reply suggestions, usage per tenant) and `KnowledgeAiUnitTests` (chunker, prompt safety, development provider, DOCX/text extraction, cost estimates).
+
+**Verification:** frontend type-check (with library stubs) passes for all new code. The backend has not been compiled here (no .NET SDK in this environment); build and run the tests in Visual Studio before merging the `phase-4-ai` branch.
 
 ## Phase 3b report (3 Dec 2026)
 
