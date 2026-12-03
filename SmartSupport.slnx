@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SmartSupport.API/SmartSupport.API.csproj" />
+    <Project Path="src/SmartSupport.Application/SmartSupport.Application.csproj" />
+    <Project Path="src/SmartSupport.Domain/SmartSupport.Domain.csproj" />
+    <Project Path="src/SmartSupport.Infrastructure/SmartSupport.Infrastructure.csproj" />
+    <Project Path="src/SmartSupport.Shared/SmartSupport.Shared.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SmartSupport.Tests/SmartSupport.Tests.csproj" />
+  </Folder>
+</Solution>

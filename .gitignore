@@ -1,0 +1,33 @@
+## .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.vscode/*
+!.vscode/extensions.json
+TestResults/
+*.trx
+coverage*.xml
+
+## Node / Vite (frontend, Phase 5)
+node_modules/
+dist/
+.vite/
+
+## Secrets & local data
+.env
+*.env.local
+appsettings.*.local.json
+dataprotection-keys/
+uploads/
+logs/
+
+## OS
+.DS_Store
+Thumbs.db
+artifacts/
+.sync/
+
+## Local file storage (attachments, documents)
+App_Data/
