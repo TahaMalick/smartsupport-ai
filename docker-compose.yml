@@ -1,0 +1,97 @@
+# SmartSupport AI - local stack.
+#   cp .env.example .env   (then edit secrets)
+#   docker compose up -d --build
+# API: http://localhost:8080/swagger   Health: http://localhost:8080/health
+name: smartsupport
+
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${SQL_SA_PASSWORD:?set SQL_SA_PASSWORD in .env}
+      MSSQL_PID: Developer
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"$${MSSQL_SA_PASSWORD}\" -C -Q 'SELECT 1' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # Vector store for RAG embeddings (wired up in Phase 4).
+  vectordb:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: smartsupport_vectors
+      POSTGRES_USER: ${VECTOR_DB_USER:-smartsupport}
+      POSTGRES_PASSWORD: ${VECTOR_DB_PASSWORD:?set VECTOR_DB_PASSWORD in .env}
+    ports:
+      - "5432:5432"
+    volumes:
+      - vector-data:/var/lib/postgresql/data
+      - ./scripts/vectordb-init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: src/SmartSupport.API/Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Development}
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=SmartSupport;User Id=sa;Password=${SQL_SA_PASSWORD};TrustServerCertificate=True"
+      ConnectionStrings__Redis: "redis:6379"
+      ConnectionStrings__VectorDb: "Host=vectordb;Port=5432;Database=smartsupport_vectors;Username=${VECTOR_DB_USER:-smartsupport};Password=${VECTOR_DB_PASSWORD}"
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in .env}
+      Auth__RefreshCookieSecure: ${REFRESH_COOKIE_SECURE:-false}
+      App__FrontendBaseUrl: ${FRONTEND_BASE_URL:-http://localhost:5173}
+      Cors__AllowedOrigins__0: ${FRONTEND_BASE_URL:-http://localhost:5173}
+      Database__AllowEnsureCreatedFallback: ${DB_ALLOW_ENSURE_CREATED:-true}
+      Database__SeedDemoData: ${SEED_DEMO_DATA:-true}
+      Seed__SuperAdminEmail: ${SEED_SUPERADMIN_EMAIL:-}
+      Seed__SuperAdminPassword: ${SEED_SUPERADMIN_PASSWORD:-}
+      Seed__DemoPassword: ${SEED_DEMO_PASSWORD:-}
+      Email__Provider: ${EMAIL_PROVIDER:-Development}
+      Email__SmtpHost: ${SMTP_HOST:-}
+      Email__SmtpPort: ${SMTP_PORT:-587}
+      Email__SmtpUsername: ${SMTP_USERNAME:-}
+      Email__SmtpPassword: ${SMTP_PASSWORD:-}
+      OpenAI__ApiKey: ${OPENAI_API_KEY:-}
+      Swagger__Enabled: "true"
+    ports:
+      - "8080:8080"
+    volumes:
+      - api-keys:/app/keys
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      vectordb:
+        condition: service_healthy
+
+volumes:
+  sqlserver-data:
+  redis-data:
+  vector-data:
+  api-keys:
