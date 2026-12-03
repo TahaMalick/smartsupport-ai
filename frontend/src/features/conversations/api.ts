@@ -2,8 +2,9 @@ import { http, unwrap } from "@/services/http";
 import type { ApiResponse, PagedResult, PageQuery } from "@/types/api";
 import type { ChatMessage, ConversationDetail, ConversationSummary, Invoice, SubscriptionDetail, TeamPerformance } from "@/types/chat";
 import type { TicketDetail, TicketPriority } from "@/types/tickets";
+import type { SuggestedReply } from "@/types/ai";
 
-export type InboxView = "open" | "waiting" | "mine" | "closed" | "all";
+export type InboxView = "open" | "waiting" | "mine" | "bot" | "closed" | "all";
 
 export interface ConversationQuery extends PageQuery {
   view?: InboxView;
@@ -27,6 +28,11 @@ export const conversationsApi = {
   close: (id: string) => unwrap(http.post<ApiResponse<ConversationDetail>>(`/conversations/${id}/close`)),
   convertToTicket: (id: string, input: { subject?: string; priority?: TicketPriority }) =>
     unwrap(http.post<ApiResponse<TicketDetail>>(`/conversations/${id}/convert-to-ticket`, input)),
+  /** Moves a chat from the AI assistant to the human queue. */
+  handoff: (id: string, reason?: string) => unwrap(http.post<ApiResponse<ConversationDetail>>(`/conversations/${id}/handoff`, { reason })),
+  feedback: (id: string, messageId: string, helpful: boolean) =>
+    unwrap(http.post<ApiResponse<ChatMessage>>(`/conversations/${id}/messages/${messageId}/feedback`, { helpful })),
+  suggestReply: (id: string) => unwrap(http.post<ApiResponse<SuggestedReply>>(`/conversations/${id}/suggest-reply`)),
 };
 
 export const teamPerformanceKeys = { team: (days: number) => ["analytics", "team", days] as const };

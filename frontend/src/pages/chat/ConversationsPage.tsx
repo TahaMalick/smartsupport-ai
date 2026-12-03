@@ -26,11 +26,12 @@ const VIEWS: { id: InboxView; label: string }[] = [
   { id: "waiting", label: "Waiting" },
   { id: "mine", label: "Mine" },
   { id: "open", label: "All open" },
+  { id: "bot", label: "With AI" },
   { id: "closed", label: "Closed" },
 ];
 
 export const STATUS_TONES: Record<ConversationStatus, BadgeTone> = {
-  Bot: "neutral",
+  Bot: "brand",
   WaitingForAgent: "warning",
   WithAgent: "success",
   Closed: "neutral",
@@ -99,7 +100,13 @@ export function ConversationsPage() {
               <EmptyState
                 icon={MessagesSquare}
                 title={view === "waiting" ? "Nobody is waiting" : "No conversations here"}
-                description={view === "waiting" ? "New chats from customers appear here instantly." : undefined}
+                description={
+                  view === "waiting"
+                    ? "New chats from customers appear here instantly."
+                    : view === "bot"
+                      ? "Chats the AI assistant is answering appear here. You can take one over at any time."
+                      : undefined
+                }
               />
             ) : (
               <ul className="divide-y divide-line">
@@ -188,7 +195,7 @@ function ThreadHeader({ detail, onBack }: { detail: ConversationDetail; onBack: 
       <div className="flex flex-wrap items-center gap-2">
         {open && c.assignedAgent?.id !== user?.id && (
           <Button size="sm" onClick={() => claim.mutate()} loading={claim.isPending}>
-            <Hand /> {c.assignedAgent ? "Take over" : "Claim"}
+            <Hand /> {c.assignedAgent ? "Take over" : c.status === "Bot" ? "Take over from AI" : "Claim"}
           </Button>
         )}
         {open && (

@@ -25,6 +25,10 @@ import { NewTicketPage } from "@/pages/tickets/NewTicketPage";
 import { TicketDetailPage } from "@/pages/tickets/TicketDetailPage";
 import { TicketsPage } from "@/pages/tickets/TicketsPage";
 import { PortalPage } from "@/pages/portal/PortalPage";
+import { AiInsightsPage } from "@/pages/AiInsightsPage";
+import { HelpArticlePage, HelpCenterPage } from "@/pages/help/HelpCenterPage";
+import { KnowledgeBasePage } from "@/pages/knowledge/KnowledgeBasePage";
+import { KnowledgeDocumentPage } from "@/pages/knowledge/KnowledgeDocumentPage";
 
 export const router = createBrowserRouter([
   {
@@ -69,6 +73,11 @@ export const router = createBrowserRouter([
       { path: "notifications", element: <NotificationsPage /> },
       { path: "conversations", element: <RequireAuth roles={[ROLES.BusinessAdmin, ROLES.SupportAgent]}><ConversationsPage /></RequireAuth> },
       { path: "chat", element: <RequireAuth roles={[ROLES.Customer]}><CustomerChatPage /></RequireAuth> },
+      { path: "knowledge", element: <RequireAuth roles={[ROLES.BusinessAdmin, ROLES.SupportAgent]}><KnowledgeBasePage /></RequireAuth> },
+      { path: "knowledge/:id", element: <RequireAuth roles={[ROLES.BusinessAdmin, ROLES.SupportAgent]}><KnowledgeDocumentPage /></RequireAuth> },
+      { path: "help", element: <RequireAuth roles={[ROLES.BusinessAdmin, ROLES.SupportAgent, ROLES.Customer]}><HelpCenterPage /></RequireAuth> },
+      { path: "help/:id", element: <RequireAuth roles={[ROLES.BusinessAdmin, ROLES.SupportAgent, ROLES.Customer]}><HelpArticlePage /></RequireAuth> },
+      { path: "ai", element: <RequireAuth roles={[ROLES.BusinessAdmin]}><AiInsightsPage /></RequireAuth> },
       { path: "team/performance", element: <RequireAuth roles={[ROLES.BusinessAdmin, ROLES.SupportAgent]}><TeamPerformancePage /></RequireAuth> },
       { path: "billing", element: <RequireAuth roles={[ROLES.BusinessAdmin]}><BillingPage /></RequireAuth> },
       { path: "team", element: <RequireAuth roles={[ROLES.BusinessAdmin]}><TeamPage /></RequireAuth> },

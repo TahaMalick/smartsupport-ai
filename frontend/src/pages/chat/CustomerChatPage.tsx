@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router";
-import { ArrowLeft, MessageCirclePlus, MessagesSquare } from "lucide-react";
+import { ArrowLeft, MessageCirclePlus, MessagesSquare, UserRound } from "lucide-react";
 import { EmptyState, ErrorState, FormAlert, PageHeader } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/form-controls";
@@ -9,6 +9,9 @@ import { Badge, Panel, Skeleton } from "@/components/ui/surface";
 import { useAuth } from "@/context/AuthContext";
 import { ChatThread } from "@/features/conversations/ChatThread";
 import { conversationKeys, conversationsApi } from "@/features/conversations/api";
+import { aiApi, aiKeys } from "@/features/knowledge/api";
+import { DevelopmentMockNotice } from "@/features/knowledge/components";
+import type { ConversationDetail } from "@/types/chat";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { CONVERSATION_STATUS_LABELS } from "@/types/chat";
 import { cn } from "@/utils/cn";
@@ -24,6 +27,26 @@ export function CustomerChatPage() {
   const [params, setParams] = useSearchParams();
   const selectedId = params.get("id");
   const [message, setMessage] = useState("");
+  const aiStatus = useQuery({ queryKey: aiKeys.status, queryFn: aiApi.status, staleTime: 5 * 60_000 });
+  const botOn = aiStatus.data?.chatbotEnabled ?? false;
+  const assistantName = aiStatus.data?.assistantName ?? "our assistant";
+
+  const handoff = useMutation({
+    mutationFn: (id: string) => conversationsApi.handoff(id, "The customer asked for a person."),
+    onSuccess: (d) => {
+      queryClient.setQueryData(conversationKeys.detail(d.conversation.id), d);
+      void queryClient.invalidateQueries({ queryKey: ["conversations", "list"] });
+    },
+  });
+
+  const headline = (d: ConversationDetail) =>
+    d.conversation.assignedAgent
+      ? `Chatting with ${d.conversation.assignedAgent.name}`
+      : d.conversation.status === "Bot"
+        ? `Chatting with ${assistantName}`
+        : d.conversation.status === "Closed"
+          ? d.conversation.title ?? "Conversation"
+          : "Waiting for the next available agent";
 
   const query = { page: 1, pageSize: 30 };
   const list = useQuery({ queryKey: conversationKeys.list(query), queryFn: () => conversationsApi.list(query) });
@@ -93,9 +116,17 @@ export function CustomerChatPage() {
                     <ArrowLeft />
                   </Button>
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium">{d.conversation.assignedAgent ? `Chatting with ${d.conversation.assignedAgent.name}` : "Waiting for the next available agent"}</p>
-                    <p className="text-[0.8125rem] text-ink-muted">{CONVERSATION_STATUS_LABELS[d.conversation.status]}</p>
+                    <p className="truncate font-medium">{headline(d)}</p>
+                    <p className="flex items-center gap-2 text-[0.8125rem] text-ink-muted">
+                      {CONVERSATION_STATUS_LABELS[d.conversation.status]}
+                      {d.conversation.status === "Bot" && aiStatus.data?.isDevelopmentMock && <DevelopmentMockNotice />}
+                    </p>
                   </div>
+                  {d.conversation.status === "Bot" && (
+                    <Button variant="secondary" size="sm" loading={handoff.isPending} onClick={() => handoff.mutate(d.conversation.id)}>
+                      {!handoff.isPending && <UserRound />} Talk to a person
+                    </Button>
+                  )}
                   {d.conversation.status !== "Closed" && (
                     <Button
                       variant="ghost"
@@ -114,7 +145,16 @@ export function CustomerChatPage() {
             />
           ) : (
             <div className="flex h-full flex-col justify-center p-6 sm:p-10">
-              <EmptyState icon={MessagesSquare} title="How can we help?" description="Send a message and an agent will join you as soon as possible." />
+              <EmptyState
+                icon={MessagesSquare}
+                title="How can we help?"
+                description={
+                  botOn
+                    ? aiStatus.data?.greeting ??
+                      `${assistantName} answers right away from our help articles. You can ask for a person at any time.`
+                    : "Send a message and an agent will join you as soon as possible."
+                }
+              />
               <form
                 className="mx-auto mt-2 w-full max-w-lg space-y-3"
                 onSubmit={(e) => {

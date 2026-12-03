@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { NavLink, Outlet, useNavigate } from "react-router";
 import { toast } from "sonner";
-import { BarChart3, Bell, Building2, CreditCard, Inbox, LayoutDashboard, LogOut, Menu, MessagesSquare, Settings, ShieldHalf, UserRound, Users, X, type LucideIcon } from "lucide-react";
+import { BarChart3, Bell, BookOpen, Building2, CreditCard, Inbox, LayoutDashboard, LifeBuoy, LogOut, Menu, MessagesSquare, Settings, ShieldHalf, Sparkles, UserRound, Users, X, type LucideIcon } from "lucide-react";
 import { Logo } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import {
@@ -39,8 +39,11 @@ const NAV: NavItem[] = [
   { to: "/tickets", label: "Tickets", customerLabel: "My requests", icon: Inbox, roles: [ROLES.BusinessAdmin, ROLES.SupportAgent, ROLES.Customer] },
   { to: "/conversations", label: "Live chat", icon: MessagesSquare, roles: [ROLES.BusinessAdmin, ROLES.SupportAgent], showWaiting: true },
   { to: "/chat", label: "Chat with us", icon: MessagesSquare, roles: [ROLES.Customer] },
+  { to: "/help", label: "Help center", icon: LifeBuoy, roles: [ROLES.BusinessAdmin, ROLES.SupportAgent, ROLES.Customer] },
+  { to: "/knowledge", label: "Knowledge base", icon: BookOpen, roles: [ROLES.BusinessAdmin, ROLES.SupportAgent] },
   { to: "/notifications", label: "Notifications", icon: Bell, roles: [ROLES.BusinessAdmin, ROLES.SupportAgent, ROLES.Customer] },
   { to: "/team/performance", label: "Performance", icon: BarChart3, roles: [ROLES.BusinessAdmin, ROLES.SupportAgent] },
+  { to: "/ai", label: "AI insights", icon: Sparkles, roles: [ROLES.BusinessAdmin] },
   { to: "/team", label: "Team", icon: Users, roles: [ROLES.BusinessAdmin] },
   { to: "/settings", label: "Settings", icon: Settings, roles: [ROLES.BusinessAdmin] },
   { to: "/billing", label: "Billing", icon: CreditCard, roles: [ROLES.BusinessAdmin] },

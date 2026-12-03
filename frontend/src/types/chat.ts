@@ -1,3 +1,4 @@
+import type { AssistantCitation } from "./ai";
 import type { Person, TicketChannel } from "./tickets";
 
 // Mirrors SmartSupport.Application.Features.Conversations, Analytics (team) and Billing DTOs.
@@ -19,6 +20,11 @@ export interface ChatMessage {
   role: ChatMessageRole;
   content: string;
   createdAt: string;
+  /** Knowledge sources an assistant answer was grounded on. */
+  citations?: AssistantCitation[];
+  /** Customer rating of an assistant answer: 1 helpful, -1 not helpful. */
+  feedback?: number;
+  model?: string;
 }
 
 export interface ConversationSummary {
