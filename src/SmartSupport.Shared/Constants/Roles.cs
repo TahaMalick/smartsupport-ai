@@ -37,4 +37,7 @@ public static class CustomClaims
 public static class RateLimitPolicies
 {
     public const string Auth = "auth";
+
+    /// <summary>AI endpoints (each call costs tokens): per signed-in user.</summary>
+    public const string Ai = "ai";
 }

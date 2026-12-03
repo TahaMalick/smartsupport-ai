@@ -1,9 +1,12 @@
+using System.Text.Json;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SmartSupport.Application.Common;
+using SmartSupport.Application.Common.Ai;
 using SmartSupport.Application.Common.Exceptions;
 using SmartSupport.Application.Common.Interfaces;
+using SmartSupport.Application.Features.Assistant;
 using SmartSupport.Application.Features.Notifications;
 using SmartSupport.Application.Features.Tickets;
 using SmartSupport.Domain.Entities;
@@ -19,7 +22,10 @@ public sealed record ChatMessageDto(
     PersonDto? Sender,
     ChatMessageRole Role,
     string Content,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    IReadOnlyList<AssistantCitation>? Citations = null,
+    short? Feedback = null,
+    string? Model = null);
 
 public sealed record ConversationSummaryDto(
     Guid Id,
@@ -47,6 +53,11 @@ public sealed record StartConversationRequest(string Message, string? Title);
 public sealed record SendChatMessageRequest(string Content);
 public sealed record AssignConversationRequest(Guid? AgentId);
 public sealed record ConvertToTicketRequest(string? Subject, TicketPriority? Priority, Guid? CategoryId);
+public sealed record MessageFeedbackRequest(bool Helpful);
+public sealed record HandoffRequest(string? Reason);
+
+/// <summary>A draft reply for an agent. Grounded = at least one knowledge source supported it.</summary>
+public sealed record SuggestedReplyDto(string Text, bool Grounded, IReadOnlyList<AssistantCitation> Citations, bool IsDevelopmentMock);
 
 public sealed class StartConversationRequestValidator : AbstractValidator<StartConversationRequest>
 {
@@ -81,12 +92,22 @@ public interface IConversationService
     Task<ConversationDetailDto> AssignAsync(Guid id, AssignConversationRequest request, CancellationToken ct = default);
     Task<ConversationDetailDto> CloseAsync(Guid id, CancellationToken ct = default);
     Task<TicketDetailDto> ConvertToTicketAsync(Guid id, ConvertToTicketRequest request, CancellationToken ct = default);
+
+    /// <summary>Moves a conversation from the AI assistant to the human queue.</summary>
+    Task<ConversationDetailDto> HandoffAsync(Guid id, HandoffRequest request, CancellationToken ct = default);
+
+    /// <summary>Customer rates an assistant answer as helpful or not.</summary>
+    Task<ChatMessageDto> SetFeedbackAsync(Guid id, Guid messageId, MessageFeedbackRequest request, CancellationToken ct = default);
+
+    Task<SuggestedReplyDto> SuggestReplyAsync(Guid id, CancellationToken ct = default);
 }
 
 /// <summary>
 /// Live chat between customers and agents. Customers see only their own conversations;
 /// staff see every conversation of their organization. Every change is pushed in real time.
-/// In Phase 4 new conversations start with the AI assistant (status Bot) and hand off to agents.
+/// When the organization's AI assistant is enabled, new conversations start with the bot (status Bot):
+/// it answers from the knowledge base and hands off to the human queue when it can't answer, when the
+/// customer asks for a person, or when the AI service is unavailable.
 /// </summary>
 internal sealed class ConversationService(
     IApplicationDbContext db,
@@ -94,6 +115,7 @@ internal sealed class ConversationService(
     IRealtimeNotifier realtime,
     INotificationService notifications,
     ITicketService tickets,
+    IAssistantService assistant,
     TimeProvider clock,
     ILogger<ConversationService> logger) : IConversationService
 {
@@ -113,9 +135,11 @@ internal sealed class ConversationService(
             {
                 "waiting" => conversations.Where(c => c.Status == ConversationStatus.WaitingForAgent),
                 "mine" => conversations.Where(c => c.AssignedAgentId == userId && c.Status != ConversationStatus.Closed),
+                "bot" => conversations.Where(c => c.Status == ConversationStatus.Bot),
                 "closed" => conversations.Where(c => c.Status == ConversationStatus.Closed),
                 "all" => conversations,
-                _ => conversations.Where(c => c.Status != ConversationStatus.Closed)
+                // Open = needs or has a human; conversations the assistant is handling are under "bot".
+                _ => conversations.Where(c => c.Status == ConversationStatus.WaitingForAgent || c.Status == ConversationStatus.WithAgent)
             };
         }
 
@@ -136,16 +160,20 @@ internal sealed class ConversationService(
         var summary = await Project(Visible().AsNoTracking().Where(c => c.Id == id)).FirstOrDefaultAsync(ct)
                       ?? throw NotFoundException.For("Conversation", id);
 
-        var messages = await db.ChatMessages.AsNoTracking()
+        var rows = await db.ChatMessages.AsNoTracking()
             .Where(m => m.ConversationId == id) // system lines ("X joined") are neutral and shown to everyone
             .OrderBy(m => m.CreatedAt)
-            .Select(m => new ChatMessageDto(
+            .Select(m => new
+            {
                 m.Id, m.ConversationId,
-                m.SenderId == null ? null : db.Users.Where(u => u.Id == m.SenderId)
+                Sender = m.SenderId == null ? null : db.Users.Where(u => u.Id == m.SenderId)
                     .Select(u => new PersonDto(u.Id, u.FirstName + " " + u.LastName, u.Email, u.AvatarUrl)).FirstOrDefault(),
-                m.Role, m.Content, m.CreatedAt))
+                m.Role, m.Content, m.CreatedAt, m.CitationsJson, m.Feedback, m.Model
+            })
             .ToListAsync(ct);
 
+        var messages = rows.Select(m => new ChatMessageDto(m.Id, m.ConversationId, m.Sender, m.Role, m.Content, m.CreatedAt,
+            ReadCitations(m.CitationsJson), m.Feedback, m.Model)).ToList();
         return new ConversationDetailDto(summary, messages);
     }
 
@@ -158,12 +186,16 @@ internal sealed class ConversationService(
         var orgId = currentUser.RequireOrganizationId();
         var now = Now;
 
+        var botEnabled = await db.OrganizationSettings.AsNoTracking()
+            .Where(s => s.OrganizationId == orgId).Select(s => (bool?)s.AiChatbotEnabled).FirstOrDefaultAsync(ct) ?? true;
+        var wantsHuman = PromptSafety.AsksForHuman(request.Message);
+
         var conversation = new Conversation
         {
             OrganizationId = orgId,
             CustomerId = userId,
             Title = string.IsNullOrWhiteSpace(request.Title) ? Preview(request.Message, 80) : request.Title.Trim(),
-            Status = ConversationStatus.WaitingForAgent,
+            Status = botEnabled && !wantsHuman ? ConversationStatus.Bot : ConversationStatus.WaitingForAgent,
             Channel = TicketChannel.Chat,
             LastMessageAt = now
         };
@@ -181,14 +213,13 @@ internal sealed class ConversationService(
         var detail = await GetAsync(conversation.Id, ct);
         await PublishAsync(detail.Conversation, detail.Messages[^1], ct);
 
-        // Let available agents know someone is waiting.
-        var onlineAgents = await db.AgentAvailability.AsNoTracking()
-            .Where(a => a.Status == AgentStatus.Online)
-            .Select(a => a.UserId)
-            .ToListAsync(ct);
-        await notifications.NotifyAsync(new NotificationRequest(onlineAgents, NotificationType.ChatWaiting,
-            "A customer is waiting in chat", Preview(message.Content, 160), $"/conversations?id={conversation.Id}", SendEmail: false), ct);
+        if (conversation.Status == ConversationStatus.Bot)
+        {
+            await ReplyAsBotAsync(conversation, message.Content, ct);
+            return await GetAsync(conversation.Id, ct);
+        }
 
+        await NotifyWaitingAsync(conversation, NotificationType.ChatWaiting, "A customer is waiting in chat", message.Content, ct);
         return detail;
     }
 
@@ -227,6 +258,14 @@ internal sealed class ConversationService(
         var detail = await GetAsync(id, ct);
         var dto = detail.Messages.First(m => m.Id == message.Id);
         await PublishAsync(detail.Conversation, dto, ct);
+
+        if (!isStaff && conversation.Status == ConversationStatus.Bot)
+        {
+            if (PromptSafety.AsksForHuman(message.Content))
+                await HandoffInternalAsync(conversation, "The customer asked for a person.", null, ct);
+            else
+                await ReplyAsBotAsync(conversation, message.Content, ct);
+        }
         return dto;
     }
 
@@ -246,6 +285,8 @@ internal sealed class ConversationService(
         if (conversation.Status != ConversationStatus.Closed)
         {
             var closedBy = IsStaff ? "the support team" : "the customer";
+            // A customer who ends the chat while the assistant is still handling it was helped without a human.
+            if (conversation.Status == ConversationStatus.Bot && !IsStaff) conversation.ResolvedByAi = true;
             conversation.Status = ConversationStatus.Closed;
             conversation.ClosedAt = Now;
             db.ChatMessages.Add(new ChatMessage
@@ -303,6 +344,172 @@ internal sealed class ConversationService(
         var updated = await GetAsync(id, ct);
         await PublishAsync(updated.Conversation, updated.Messages.LastOrDefault(), ct);
         return await tickets.GetAsync(ticket.Ticket.Id, ct);
+    }
+
+    public async Task<ConversationDetailDto> HandoffAsync(Guid id, HandoffRequest request, CancellationToken ct = default)
+    {
+        var conversation = await LoadAsync(id, ct);
+        if (conversation.Status == ConversationStatus.Closed)
+            throw new BadRequestException("This conversation has ended.");
+        if (conversation.Status == ConversationStatus.Bot)
+        {
+            var reason = string.IsNullOrWhiteSpace(request.Reason)
+                ? IsStaff ? "A team member took over from the assistant." : "The customer asked for a person."
+                : Preview(request.Reason, 200);
+            await HandoffInternalAsync(conversation, reason, null, ct);
+        }
+        return await GetAsync(id, ct);
+    }
+
+    public async Task<ChatMessageDto> SetFeedbackAsync(Guid id, Guid messageId, MessageFeedbackRequest request, CancellationToken ct = default)
+    {
+        if (IsStaff) throw new ForbiddenException("Only the customer can rate the assistant's answers.");
+        _ = await LoadAsync(id, ct); // visibility: customers only reach their own conversations
+        var message = await db.ChatMessages.FirstOrDefaultAsync(m => m.Id == messageId && m.ConversationId == id, ct)
+                      ?? throw NotFoundException.For("Message", messageId);
+        if (message.Role != ChatMessageRole.Assistant)
+            throw new BadRequestException("Only assistant answers can be rated.");
+
+        message.Feedback = request.Helpful ? (short)1 : (short)-1;
+        await db.SaveChangesAsync(ct);
+        var detail = await GetAsync(id, ct);
+        return detail.Messages.First(m => m.Id == messageId);
+    }
+
+    public async Task<SuggestedReplyDto> SuggestReplyAsync(Guid id, CancellationToken ct = default)
+    {
+        EnsureStaff();
+        var orgId = currentUser.RequireOrganizationId();
+        var detail = await GetAsync(id, ct);
+        var lastCustomerMessage = detail.Messages.LastOrDefault(m => m.Role == ChatMessageRole.User)?.Content
+                                  ?? throw new BadRequestException("There is no customer message to reply to yet.");
+        var transcript = string.Join("\n", detail.Messages
+            .Where(m => m.Role != ChatMessageRole.System)
+            .TakeLast(12)
+            .Select(m => $"{(m.Role == ChatMessageRole.User ? "Customer" : m.Role == ChatMessageRole.Assistant ? "Assistant" : "Agent")}: {m.Content}"));
+
+        var answer = await assistant.SuggestReplyAsync(transcript, lastCustomerMessage,
+            new ConversationAnswerContext(orgId, id, currentUser.UserId, []), ct);
+        if (!answer.Answered)
+            return new SuggestedReplyDto("", false, [], answer.IsDevelopmentMock);
+        return new SuggestedReplyDto(answer.Answer, answer.Citations.Count > 0, answer.Citations, answer.IsDevelopmentMock);
+    }
+
+    // ================================================================ assistant
+
+    /// <summary>
+    /// Answers the customer's latest message from the knowledge base. Hands off to the human queue when the
+    /// knowledge base has no relevant answer or the AI service fails, so customers are never left without a reply.
+    /// </summary>
+    private async Task ReplyAsBotAsync(Conversation conversation, string question, CancellationToken ct)
+    {
+        var orgId = conversation.OrganizationId;
+        var history = await db.ChatMessages.AsNoTracking()
+            .Where(m => m.ConversationId == conversation.Id && (m.Role == ChatMessageRole.User || m.Role == ChatMessageRole.Assistant))
+            .OrderByDescending(m => m.CreatedAt)
+            .Skip(1) // the question itself is sent separately, with the sources
+            .Take(6)
+            .Select(m => new { m.Role, m.Content })
+            .ToListAsync(ct);
+        var aiHistory = history.AsEnumerable().Reverse()
+            .Select(m => new AiMessage(m.Role == ChatMessageRole.User ? AiRole.User : AiRole.Assistant, m.Content))
+            .ToList();
+
+        AssistantAnswer answer;
+        try
+        {
+            answer = await assistant.AnswerInConversationAsync(question,
+                new ConversationAnswerContext(orgId, conversation.Id, conversation.CustomerId, aiHistory), ct);
+        }
+        catch (AiQuotaExceededException)
+        {
+            await HandoffInternalAsync(conversation, "The AI allowance for this month is used up.",
+                "Let me connect you with a member of our team who can help.", ct);
+            return;
+        }
+        catch (AiUnavailableException)
+        {
+            await HandoffInternalAsync(conversation, "The AI assistant was unavailable.",
+                "I'm having trouble answering right now, so I'm connecting you with a member of our team.", ct);
+            return;
+        }
+
+        if (!answer.Answered)
+        {
+            await HandoffInternalAsync(conversation, "The assistant couldn't find an answer in the knowledge base.",
+                "I couldn't find that in our help articles, so I'm connecting you with a member of our team. They'll reply here.", ct);
+            return;
+        }
+
+        var reply = new ChatMessage
+        {
+            ConversationId = conversation.Id,
+            Role = ChatMessageRole.Assistant,
+            Content = answer.Answer,
+            CitationsJson = answer.Citations.Count == 0 ? null : JsonSerializer.Serialize(answer.Citations, CitationJson),
+            Model = answer.Model,
+            PromptTokens = answer.PromptTokens,
+            CompletionTokens = answer.CompletionTokens
+        };
+        db.ChatMessages.Add(reply);
+        var tracked = await db.Conversations.FirstAsync(c => c.Id == conversation.Id, ct);
+        tracked.LastMessageAt = Now;
+        await db.SaveChangesAsync(ct);
+
+        var detail = await GetAsync(conversation.Id, ct);
+        await PublishAsync(detail.Conversation, detail.Messages.First(m => m.Id == reply.Id), ct);
+    }
+
+    private async Task HandoffInternalAsync(Conversation conversation, string reason, string? botMessage, CancellationToken ct)
+    {
+        var tracked = await db.Conversations.FirstAsync(c => c.Id == conversation.Id, ct);
+        if (tracked.Status != ConversationStatus.Bot) return;
+
+        var now = Now;
+        // One neutral system line explains the handoff; it isn't counted as a customer or agent message.
+        db.ChatMessages.Add(new ChatMessage
+        {
+            ConversationId = tracked.Id,
+            Role = ChatMessageRole.System,
+            Content = botMessage ?? "Waiting for the next available agent."
+        });
+        tracked.Status = ConversationStatus.WaitingForAgent;
+        tracked.HandedOffAt = now;
+        tracked.HandoffReason = Preview(reason, 500);
+        tracked.LastMessageAt = now;
+        await db.SaveChangesAsync(ct);
+        conversation.Status = tracked.Status;
+
+        var detail = await GetAsync(tracked.Id, ct);
+        await PublishAsync(detail.Conversation, detail.Messages.LastOrDefault(), ct);
+        var lastCustomer = detail.Messages.LastOrDefault(m => m.Role == ChatMessageRole.User)?.Content ?? reason;
+        await NotifyWaitingAsync(tracked, NotificationType.AiHandoff, "The assistant handed a chat to the team", lastCustomer, ct);
+    }
+
+    private async Task NotifyWaitingAsync(Conversation conversation, NotificationType type, string title, string preview, CancellationToken ct)
+    {
+        // Let available agents know someone is waiting.
+        var onlineAgents = await db.AgentAvailability.AsNoTracking()
+            .Where(a => a.Status == AgentStatus.Online)
+            .Select(a => a.UserId)
+            .ToListAsync(ct);
+        await notifications.NotifyAsync(new NotificationRequest(onlineAgents, type, title, Preview(preview, 160),
+            $"/conversations?id={conversation.Id}", SendEmail: false), ct);
+    }
+
+    private static readonly JsonSerializerOptions CitationJson = new(JsonSerializerDefaults.Web);
+
+    private static IReadOnlyList<AssistantCitation>? ReadCitations(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<List<AssistantCitation>>(json, CitationJson);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     // ================================================================ helpers

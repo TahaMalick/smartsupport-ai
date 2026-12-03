@@ -40,8 +40,9 @@ public class DocumentCategory : TenantEntity
 }
 
 /// <summary>
-/// Chunk text and metadata live in SQL Server; the embedding vector lives in PostgreSQL/pgvector
-/// keyed by this Id and always stored with OrganizationId so vector search is tenant-filtered.
+/// Chunk text and metadata live in SQL Server. The embedding vector lives in PostgreSQL/pgvector
+/// (keyed by this Id and always stored with OrganizationId so vector search is tenant-filtered) or,
+/// when no vector database is configured, in <see cref="Embedding"/> for local development.
 /// </summary>
 public class DocumentChunk : TenantEntity
 {
@@ -51,4 +52,9 @@ public class DocumentChunk : TenantEntity
     public int TokenCount { get; set; }
     public int? PageNumber { get; set; }
     public string? Heading { get; set; }
+
+    /// <summary>float32 little-endian vector; only used by the SQL fallback vector store.</summary>
+    public byte[]? Embedding { get; set; }
+
+    public string? EmbeddingModel { get; set; }
 }

@@ -2,10 +2,12 @@ using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
 using SmartSupport.Application.Common;
 using SmartSupport.Application.Features.Analytics;
+using SmartSupport.Application.Features.Assistant;
 using SmartSupport.Application.Features.Auth;
 using SmartSupport.Application.Features.Billing;
 using SmartSupport.Application.Features.Conversations;
 using SmartSupport.Application.Features.Invitations;
+using SmartSupport.Application.Features.Knowledge;
 using SmartSupport.Application.Features.Organizations;
 using SmartSupport.Application.Features.Notifications;
 using SmartSupport.Application.Features.Platform;
@@ -36,6 +38,10 @@ public static class DependencyInjection
         services.AddScoped<IAnalyticsService, AnalyticsService>();
         services.AddScoped<IConversationService, ConversationService>();
         services.AddScoped<IBillingService, BillingService>();
+        services.AddScoped<IAiUsageService, AiUsageService>();
+        services.AddScoped<IAssistantService, AssistantService>();
+        services.AddScoped<IKnowledgeService, KnowledgeService>();
+        services.AddScoped<IDocumentIndexer, DocumentIndexer>();
 
         return services;
     }

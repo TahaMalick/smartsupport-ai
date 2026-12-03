@@ -40,8 +40,11 @@ public class OrganizationSettings : TenantEntity
     public string AiAssistantName { get; set; } = "Smart Assistant";
     public string? AiGreeting { get; set; }
 
-    /// <summary>Minimum retrieval relevance (0-1) before the bot answers instead of offering a human.</summary>
-    public double AiMinRelevanceScore { get; set; } = 0.75;
+    /// <summary>
+    /// Minimum cosine similarity (0-1) between the question and a knowledge chunk before the bot uses it.
+    /// 0.35 suits OpenAI text-embedding-3 models; below it the bot offers a human instead of guessing.
+    /// </summary>
+    public double AiMinRelevanceScore { get; set; } = 0.35;
 
     public bool AutoAssignTickets { get; set; }
     public bool HelpCenterEnabled { get; set; } = true;
