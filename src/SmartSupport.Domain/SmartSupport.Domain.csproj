@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>SmartSupport.Domain</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Only for IdentityUser<Guid>/IdentityRole<Guid> base classes; no EF or ASP.NET dependency. -->
+    <PackageReference Include="Microsoft.Extensions.Identity.Stores" />
+  </ItemGroup>
+</Project>
